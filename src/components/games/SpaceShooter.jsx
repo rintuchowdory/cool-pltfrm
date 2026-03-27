@@ -1,140 +1,208 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { base44 } from "@/api/base44Client";
-import { Trophy, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { audio } from "@/lib/audioManager";
+import ScoreSubmit from "../shared/ScoreSubmit";
 
-const CANVAS_WIDTH = 400;
-const CANVAS_HEIGHT = 500;
+const W=500,H=600,PLAYER_W=40,PLAYER_H=30;
 
-export default function SpaceShooter({ user }) {
-  const [gameStarted, setGameStarted] = useState(false);
-  const [gameOver, setGameOver] = useState(false);
-  const [score, setScore] = useState(0);
-  const canvasRef = useRef(null);
-  const gameStateRef = useRef(null);
+export default function SpaceShooter({ onClose }) {
+  const canvasRef=useRef();
+  const s=useRef({
+    player:{x:W/2,y:H-60,vx:0},
+    bullets:[],keys:{},enemies:[],particles:[],
+    score:0,lives:3,wave:1,boss:null,
+    bossHp:0,running:false,frame:0
+  });
+  const [ui,setUi]=useState({score:0,lives:3,wave:1});
+  const [started,setStarted]=useState(false);
+  const [dead,setDead]=useState(false);
+  const [showSubmit,setShowSubmit]=useState(false);
+  const rafRef=useRef();
+  const finalScore=useRef(0);
 
-  const initializeGame = useCallback(() => {
-    gameStateRef.current = {
-      player: { x: CANVAS_WIDTH / 2 - 20, y: CANVAS_HEIGHT - 60, width: 40, height: 40 },
-      bullets: [], enemies: [], keys: {}, lastEnemySpawn: 0,
-    };
-    setScore(0); setGameOver(false); setGameStarted(true);
-  }, []);
+  useEffect(()=>{
+    const d=e=>{s.current.keys[e.key]=true; if(e.key===' '){e.preventDefault(); shoot();}};
+    const u=e=>{s.current.keys[e.key]=false;};
+    window.addEventListener('keydown',d);
+    window.addEventListener('keyup',u);
+    return ()=>{window.removeEventListener('keydown',d);window.removeEventListener('keyup',u);};
+  },[]);
 
-  const saveScore = async (finalScore) => {
-    if (user && finalScore > 0) {
-      try {
-        await base44.entities.GameScore.create({
-          game_name: "Space Shooter", score: finalScore,
-          player_email: user.email, player_name: user.full_name,
-        });
-      } catch (e) { console.error(e); }
+  const shoot=()=>{
+    const {player,bullets}=s.current;
+    if(bullets.filter(b=>!b.enemy).length>4) return;
+    audio.playShoot();
+    bullets.push({x:player.x,y:player.y-20,vy:-8,enemy:false,w:4,h:12});
+  };
+
+  const spawnWave=(wave)=>{
+    const st=s.current;
+    st.enemies=[];
+    if(wave%5===0){
+      // BOSS WAVE
+      st.boss={x:W/2,y:80,w:80,h:50,vx:2,hp:20+wave*5,maxHp:20+wave*5};
+      st.bossHp=st.boss.hp;
+      audio.playBossMusic();
+    } else {
+      audio.playSpaceMusic();
+      for(let r=0;r<2+Math.min(wave,4);r++){
+        for(let c=0;c<6;c++){
+          st.enemies.push({x:80+c*60,y:50+r*50,vx:1+wave*0.3,vy:0,w:32,h:24,hp:1});
+        }
+      }
     }
   };
 
-  useEffect(() => {
-    if (!gameStarted || gameOver) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d");
-    let animationId;
+  const startGame=()=>{
+    const st=s.current;
+    st.player={x:W/2,y:H-60,vx:0};
+    st.bullets=[];st.enemies=[];st.particles=[];st.boss=null;
+    st.score=0;st.lives=3;st.wave=1;st.running=true;st.frame=0;
+    setUi({score:0,lives:3,wave:1});
+    setDead(false);setShowSubmit(false);setStarted(true);
+    spawnWave(1);
+    rafRef.current=requestAnimationFrame(loop);
+  };
 
-    const handleKeyDown = (e) => {
-      const key = e.key.toLowerCase();
-      gameStateRef.current.keys[key] = true;
-      if (key === " " || key === "w") {
-        e.preventDefault();
-        gameStateRef.current.bullets.push({ x: gameStateRef.current.player.x + 15, y: gameStateRef.current.player.y, width: 4, height: 15 });
-      }
-    };
-    const handleKeyUp = (e) => { gameStateRef.current.keys[e.key.toLowerCase()] = false; };
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
+  const loop=()=>{
+    const st=s.current;
+    if(!st.running) return;
+    st.frame++;
+    const ctx=canvasRef.current?.getContext('2d');
+    if(!ctx) return;
 
-    const gameLoop = (timestamp) => {
-      const state = gameStateRef.current;
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-      ctx.fillStyle = "#ffffff";
-      for (let i = 0; i < 50; i++) ctx.fillRect(Math.random() * CANVAS_WIDTH, (timestamp / 10 + i * 50) % CANVAS_HEIGHT, 1, 1);
-      if (state.keys["a"] && state.player.x > 0) state.player.x -= 5;
-      if (state.keys["d"] && state.player.x < CANVAS_WIDTH - state.player.width) state.player.x += 5;
-      ctx.fillStyle = "#22c55e";
-      ctx.fillRect(state.player.x, state.player.y, state.player.width, state.player.height);
-      state.bullets = state.bullets.filter((b) => { b.y -= 7; ctx.fillStyle = "#fbbf24"; ctx.fillRect(b.x, b.y, b.width, b.height); return b.y > 0; });
-      if (timestamp - state.lastEnemySpawn > 1000) {
-        state.enemies.push({ x: Math.random() * (CANVAS_WIDTH - 30), y: -30, width: 30, height: 30 });
-        state.lastEnemySpawn = timestamp;
+    // Input
+    if(st.keys['ArrowLeft']||st.keys['a']) st.player.x=Math.max(25,st.player.x-5);
+    if(st.keys['ArrowRight']||st.keys['d']) st.player.x=Math.min(W-25,st.player.x+5);
+    if(st.keys[' ']&&st.frame%8===0) shoot();
+
+    // Move bullets
+    st.bullets=st.bullets.filter(b=>{b.y+=b.vy; return b.y>0&&b.y<H;});
+
+    // Move enemies
+    let flip=false;
+    st.enemies.forEach(e=>{e.x+=e.vx; if(e.x>W-20||e.x<20) flip=true;});
+    if(flip){st.enemies.forEach(e=>{e.vx*=-1; e.y+=20;});}
+
+    // Boss
+    if(st.boss){
+      const b=st.boss;
+      b.x+=b.vx; if(b.x>W-60||b.x<60) b.vx*=-1;
+      // Boss shoots
+      if(st.frame%60===0){
+        audio.playShoot();
+        st.bullets.push({x:b.x,y:b.y+b.h,vy:4,enemy:true,w:6,h:14});
+        st.bullets.push({x:b.x-20,y:b.y+b.h,vy:3.5,enemy:true,w:6,h:14});
+        st.bullets.push({x:b.x+20,y:b.y+b.h,vy:3.5,enemy:true,w:6,h:14});
       }
-      state.enemies = state.enemies.filter((enemy) => {
-        enemy.y += 2;
-        ctx.fillStyle = "#ef4444";
-        ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
-        if (enemy.x < state.player.x + state.player.width && enemy.x + enemy.width > state.player.x &&
-          enemy.y < state.player.y + state.player.height && enemy.y + enemy.height > state.player.y) {
-          setGameOver(true); saveScore(score); return false;
+    }
+
+    // Enemy shoot
+    if(st.frame%90===0&&st.enemies.length){
+      const e=st.enemies[Math.floor(Math.random()*st.enemies.length)];
+      st.bullets.push({x:e.x,y:e.y+e.h,vy:3+st.wave*0.3,enemy:true,w:4,h:10});
+    }
+
+    // Bullet-enemy collision
+    st.bullets=st.bullets.filter(b=>{
+      if(b.enemy) return true;
+      let hit=false;
+      if(st.boss){
+        const bs=st.boss;
+        if(b.x>bs.x-bs.w/2&&b.x<bs.x+bs.w/2&&b.y>bs.y&&b.y<bs.y+bs.h){
+          bs.hp--; hit=true; audio.playExplosion();
+          for(let i=0;i<5;i++) st.particles.push({x:b.x,y:b.y,vx:(Math.random()-0.5)*4,vy:(Math.random()-0.5)*4,life:20,color:'#f97316'});
+          if(bs.hp<=0){ st.score+=500*st.wave; st.boss=null; st.wave++; spawnWave(st.wave); audio.playLevelUp(); setUi(u=>({...u,wave:st.wave,score:st.score})); }
         }
-        return enemy.y < CANVAS_HEIGHT;
+      }
+      st.enemies=st.enemies.filter(e=>{
+        if(!hit&&b.x>e.x-e.w/2&&b.x<e.x+e.w/2&&b.y>e.y&&b.y<e.y+e.h){
+          e.hp--; hit=true;
+          for(let i=0;i<6;i++) st.particles.push({x:e.x,y:e.y,vx:(Math.random()-0.5)*5,vy:(Math.random()-0.5)*5,life:25,color:'#a855f7'});
+          if(e.hp<=0){ st.score+=10*st.wave; audio.playExplosion(); return false; }
+        }
+        return true;
       });
-      state.bullets.forEach((bullet, bi) => {
-        state.enemies.forEach((enemy, ei) => {
-          if (bullet.x < enemy.x + enemy.width && bullet.x + bullet.width > enemy.x &&
-            bullet.y < enemy.y + enemy.height && bullet.y + bullet.height > enemy.y) {
-            state.bullets.splice(bi, 1); state.enemies.splice(ei, 1);
-            setScore((prev) => prev + 10);
-          }
-        });
-      });
-      if (!gameOver) animationId = requestAnimationFrame(gameLoop);
-    };
+      return !hit;
+    });
 
-    animationId = requestAnimationFrame(gameLoop);
-    return () => { cancelAnimationFrame(animationId); window.removeEventListener("keydown", handleKeyDown); window.removeEventListener("keyup", handleKeyUp); };
-  }, [gameStarted, gameOver, score]);
+    // Enemy bullets hit player
+    st.bullets=st.bullets.filter(b=>{
+      if(!b.enemy) return true;
+      const p=st.player;
+      if(b.x>p.x-20&&b.x<p.x+20&&b.y>p.y-15&&b.y<p.y+15){
+        st.lives--; audio.playDie();
+        for(let i=0;i<10;i++) st.particles.push({x:p.x,y:p.y,vx:(Math.random()-0.5)*6,vy:(Math.random()-0.5)*6,life:30,color:'#ef4444'});
+        setUi(u=>({...u,lives:st.lives}));
+        if(st.lives<=0){ st.running=false; finalScore.current=st.score; audio.stopMusic(); setDead(true); setShowSubmit(true); draw(ctx); return false; }
+        return false;
+      }
+      return true;
+    });
+
+    // Next wave
+    if(!st.boss&&st.enemies.length===0){ st.wave++; spawnWave(st.wave); setUi(u=>({...u,wave:st.wave})); }
+
+    // Particles
+    st.particles=st.particles.filter(p=>{p.x+=p.vx;p.y+=p.vy;p.life--;return p.life>0;});
+
+    setUi({score:st.score,lives:st.lives,wave:st.wave});
+    draw(ctx);
+    rafRef.current=requestAnimationFrame(loop);
+  };
+
+  const draw=(ctx)=>{
+    const st=s.current;
+    ctx.fillStyle='#0a0a1a'; ctx.fillRect(0,0,W,H);
+    // Stars
+    ctx.fillStyle='rgba(255,255,255,0.3)';
+    for(let i=0;i<50;i++){const x=(i*97+st.frame)%W,y=(i*73+st.frame*0.3)%H; ctx.fillRect(x,y,1,1);}
+    // Player
+    ctx.fillStyle='#a855f7';
+    ctx.beginPath(); ctx.moveTo(st.player.x,st.player.y-15); ctx.lineTo(st.player.x-18,st.player.y+12); ctx.lineTo(st.player.x+18,st.player.y+12); ctx.closePath(); ctx.fill();
+    // Enemies
+    st.enemies.forEach(e=>{
+      ctx.fillStyle='#ef4444';
+      ctx.fillRect(e.x-e.w/2,e.y,e.w,e.h);
+      ctx.fillStyle='#fbbf24';
+      ctx.beginPath(); ctx.arc(e.x,e.y+12,6,0,Math.PI*2); ctx.fill();
+    });
+    // Boss
+    if(st.boss){
+      const b=st.boss;
+      const pct=b.hp/b.maxHp;
+      ctx.fillStyle=`hsl(${pct*120},80%,50%)`;
+      ctx.fillRect(b.x-b.w/2,b.y,b.w,b.h);
+      ctx.fillStyle='#fff'; ctx.font='bold 14px monospace'; ctx.textAlign='center';
+      ctx.fillText(`BOSS`,b.x,b.y-18);
+      // HP bar
+      ctx.fillStyle='#333'; ctx.fillRect(b.x-b.w/2,b.y-12,b.w,8);
+      ctx.fillStyle='#ef4444'; ctx.fillRect(b.x-b.w/2,b.y-12,b.w*pct,8);
+    }
+    // Bullets
+    st.bullets.forEach(b=>{
+      ctx.fillStyle=b.enemy?'#fbbf24':'#00f5ff';
+      ctx.fillRect(b.x-b.w/2,b.y,b.w,b.h);
+    });
+    // Particles
+    st.particles.forEach(p=>{
+      ctx.fillStyle=p.color; ctx.globalAlpha=p.life/30;
+      ctx.fillRect(p.x-2,p.y-2,4,4);
+    });
+    ctx.globalAlpha=1;
+  };
 
   return (
-    <div className="max-w-2xl mx-auto">
-      <Card className="bg-slate-800/50 border-purple-500/20 backdrop-blur-sm">
-        <CardHeader>
-          <div className="flex justify-between items-center">
-            <CardTitle className="text-white text-2xl">🚀 Space Shooter</CardTitle>
-            <div className="flex items-center gap-4">
-              <div className="text-right">
-                <div className="text-sm text-gray-400">Score</div>
-                <div className="text-2xl font-bold text-purple-400">{score}</div>
-              </div>
-              <Button onClick={initializeGame} variant="outline" className="bg-slate-700/50 border-purple-500/30 text-white">
-                <RotateCcw className="w-4 h-4" />
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="relative mx-auto" style={{ width: CANVAS_WIDTH }}>
-            <canvas ref={canvasRef} width={CANVAS_WIDTH} height={CANVAS_HEIGHT} className="bg-slate-900 rounded-lg border-2 border-purple-500/30" />
-            {!gameStarted && (
-              <div className="absolute inset-0 bg-slate-900/90 flex items-center justify-center rounded-lg">
-                <div className="text-center">
-                  <div className="text-white text-2xl font-bold mb-4">Ready for Battle?</div>
-                  <div className="text-gray-400 mb-2">A/D to move • W or Space to shoot</div>
-                  <Button onClick={initializeGame} className="bg-gradient-to-r from-purple-500 to-pink-500 mt-4">Start Game</Button>
-                </div>
-              </div>
-            )}
-            {gameOver && (
-              <div className="absolute inset-0 bg-slate-900/90 flex items-center justify-center rounded-lg">
-                <div className="text-center">
-                  <Trophy className="w-16 h-16 text-yellow-500 mx-auto mb-4" />
-                  <div className="text-white text-3xl font-bold mb-2">Game Over!</div>
-                  <div className="text-purple-400 text-xl mb-4">Score: {score}</div>
-                  <Button onClick={initializeGame} className="bg-gradient-to-r from-purple-500 to-pink-500">Play Again</Button>
-                </div>
-              </div>
-            )}
-          </div>
-          <div className="mt-4 text-center text-gray-400 text-sm">🎮 A/D to Move • W or SPACE to Shoot • Destroy all enemies!</div>
-        </CardContent>
-      </Card>
+    <div className="flex flex-col items-center gap-4">
+      {showSubmit&&<ScoreSubmit game="Space Shooter" score={finalScore.current} onClose={()=>setShowSubmit(false)}/>}
+      <div className="flex gap-4 text-white text-sm">
+        <span className="bg-gray-800 px-3 py-1 rounded-lg">Score: <b className="text-yellow-400">{ui.score}</b></span>
+        <span className="bg-gray-800 px-3 py-1 rounded-lg">Lives: <b className="text-red-400">{'❤️'.repeat(Math.max(0,ui.lives))}</b></span>
+        <span className="bg-gray-800 px-3 py-1 rounded-lg">Wave: <b className="text-purple-400">{ui.wave}</b>{ui.wave%5===0&&<span className="text-red-400 ml-1">👾BOSS!</span>}</span>
+      </div>
+      <canvas ref={canvasRef} width={W} height={H} className="rounded-xl border-2 border-purple-500" />
+      {!started&&<button onClick={startGame} className="bg-pink-600 hover:bg-pink-700 text-white font-bold px-8 py-3 rounded-xl">▶ Play Now</button>}
+      {dead&&!showSubmit&&<button onClick={startGame} className="bg-pink-600 hover:bg-pink-700 text-white font-bold px-8 py-3 rounded-xl">🔄 Play Again</button>}
+      <p className="text-gray-500 text-xs">← → Move &nbsp;|&nbsp; Space to Shoot &nbsp;|&nbsp; Every 5th wave = BOSS!</p>
     </div>
   );
 }

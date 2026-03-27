@@ -1,118 +1,76 @@
-import React, { useState, useEffect } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { base44 } from "@/api/base44Client";
-import { Trophy, RotateCcw } from "lucide-react";
+import { useState, useEffect } from "react";
+import { audio } from "@/lib/audioManager";
+import ScoreSubmit from "../shared/ScoreSubmit";
 
-const EMOJIS = ["🎮", "🎯", "🎲", "🎪", "🎨", "🎭", "🎸", "🎺"];
+const EMOJIS = ['🎮','🚀','🎯','🏆','⚡','🎲','🔥','💎'];
+const CARDS = [...EMOJIS,...EMOJIS].map((e,i)=>({id:i,emoji:e,matched:false,flipped:false}));
 
-export default function MemoryGame({ user }) {
-  const [cards, setCards] = useState([]);
+function shuffle(a){return [...a].sort(()=>Math.random()-0.5);}
+
+export default function MemoryGame({ onClose }) {
+  const [cards, setCards] = useState(shuffle(CARDS));
   const [flipped, setFlipped] = useState([]);
-  const [matched, setMatched] = useState([]);
   const [moves, setMoves] = useState(0);
-  const [gameWon, setGameWon] = useState(false);
+  const [won, setWon] = useState(false);
+  const [showSubmit, setShowSubmit] = useState(false);
+  const [started, setStarted] = useState(false);
 
-  const initializeGame = () => {
-    const shuffled = [...EMOJIS, ...EMOJIS]
-      .sort(() => Math.random() - 0.5)
-      .map((emoji, index) => ({ id: index, emoji, matched: false }));
-    setCards(shuffled);
-    setFlipped([]);
-    setMatched([]);
-    setMoves(0);
-    setGameWon(false);
-  };
-
-  const handleCardClick = (id) => {
-    if (flipped.length === 2 || flipped.includes(id) || matched.includes(id)) return;
-    const newFlipped = [...flipped, id];
-    setFlipped(newFlipped);
-    if (newFlipped.length === 2) {
-      setMoves((prev) => prev + 1);
-      const [first, second] = newFlipped;
-      const firstCard = cards.find((c) => c.id === first);
-      const secondCard = cards.find((c) => c.id === second);
-      if (firstCard.emoji === secondCard.emoji) {
-        const newMatched = [...matched, first, second];
-        setMatched(newMatched);
+  useEffect(()=>{
+    if(flipped.length===2){
+      const [a,b]=flipped;
+      if(cards[a].emoji===cards[b].emoji){
+        audio.playMatch();
+        setCards(c=>c.map((card,i)=>i===a||i===b?{...card,matched:true}:card));
         setFlipped([]);
-        if (newMatched.length === cards.length) {
-          setGameWon(true);
-          saveScore(moves + 1);
-        }
       } else {
-        setTimeout(() => setFlipped([]), 1000);
+        setTimeout(()=>{
+          setCards(c=>c.map((card,i)=>i===a||i===b?{...card,flipped:false}:card));
+          setFlipped([]);
+        },1000);
       }
+      setMoves(m=>m+1);
     }
+  },[flipped]);
+
+  useEffect(()=>{
+    if(started&&cards.every(c=>c.matched)){
+      audio.playWin(); audio.stopMusic();
+      setWon(true); setShowSubmit(true);
+    }
+  },[cards,started]);
+
+  const flip=(i)=>{
+    if(flipped.length===2||cards[i].flipped||cards[i].matched) return;
+    audio.playCardFlip();
+    setCards(c=>c.map((card,idx)=>idx===i?{...card,flipped:true}:card));
+    setFlipped(f=>[...f,i]);
   };
 
-  const saveScore = async (finalMoves) => {
-    if (user) {
-      try {
-        await base44.entities.GameScore.create({
-          game_name: "Memory Match",
-          score: Math.max(1000 - finalMoves * 10, 100),
-          player_email: user.email,
-          player_name: user.full_name,
-        });
-      } catch (e) { console.error(e); }
-    }
+  const start=()=>{
+    setCards(shuffle(CARDS.map(c=>({...c,matched:false,flipped:false}))));
+    setFlipped([]); setMoves(0); setWon(false); setShowSubmit(false); setStarted(true);
+    audio.playMemoryMusic();
   };
 
-  useEffect(() => { initializeGame(); }, []);
+  const score = Math.max(0, 1000 - moves*20);
 
   return (
-    <div className="max-w-2xl mx-auto">
-      <Card className="bg-slate-800/50 border-purple-500/20 backdrop-blur-sm">
-        <CardHeader>
-          <div className="flex justify-between items-center">
-            <CardTitle className="text-white text-2xl">🧠 Memory Match</CardTitle>
-            <div className="flex items-center gap-4">
-              <div className="text-right">
-                <div className="text-sm text-gray-400">Moves</div>
-                <div className="text-2xl font-bold text-blue-400">{moves}</div>
-              </div>
-              <Button onClick={initializeGame} variant="outline" className="bg-slate-700/50 border-purple-500/30 text-white">
-                <RotateCcw className="w-4 h-4" />
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-4 gap-3">
-            {cards.map((card) => (
-              <div
-                key={card.id}
-                onClick={() => handleCardClick(card.id)}
-                className={`aspect-square rounded-lg cursor-pointer transition-all duration-300 flex items-center justify-center text-4xl ${
-                  flipped.includes(card.id) || matched.includes(card.id)
-                    ? "bg-gradient-to-br from-blue-500 to-purple-500 scale-105"
-                    : "bg-slate-700 hover:bg-slate-600"
-                }`}
-              >
-                {(flipped.includes(card.id) || matched.includes(card.id)) && card.emoji}
-              </div>
-            ))}
-          </div>
-
-          {gameWon && (
-            <div className="fixed inset-0 bg-slate-900/90 flex items-center justify-center z-50">
-              <div className="text-center">
-                <Trophy className="w-20 h-20 text-yellow-500 mx-auto mb-4" />
-                <div className="text-white text-3xl font-bold mb-2">Congratulations!</div>
-                <div className="text-blue-400 text-xl mb-4">You won in {moves} moves!</div>
-                <div className="text-gray-400 mb-6">Score: {Math.max(1000 - moves * 10, 100)}</div>
-                <Button onClick={initializeGame} className="bg-gradient-to-r from-blue-500 to-purple-500">Play Again</Button>
-              </div>
-            </div>
-          )}
-
-          <div className="mt-4 text-center text-gray-400 text-sm">
-            🎯 Find all matching pairs • Fewer moves = Higher score!
-          </div>
-        </CardContent>
-      </Card>
+    <div className="flex flex-col items-center gap-4">
+      {showSubmit&&<ScoreSubmit game="Memory Match" score={score} onClose={()=>setShowSubmit(false)}/>}
+      <div className="flex gap-4 text-white">
+        <span className="bg-gray-800 px-4 py-1 rounded-lg">Moves: <b className="text-blue-400">{moves}</b></span>
+        {won&&<span className="bg-yellow-500/20 px-4 py-1 rounded-lg text-yellow-400 font-bold">🎉 You won!</span>}
+      </div>
+      <div className="grid grid-cols-4 gap-3">
+        {cards.map((card,i)=>(
+          <button key={card.id} onClick={()=>flip(i)}
+            className={`w-16 h-16 rounded-xl text-3xl flex items-center justify-center transition-all duration-300 border-2 ${card.matched?'bg-green-600/30 border-green-500':'border-purple-500/30'} ${card.flipped||card.matched?'bg-purple-600/30':'bg-gray-800 hover:bg-gray-700'}`}>
+            {card.flipped||card.matched ? card.emoji : '❓'}
+          </button>
+        ))}
+      </div>
+      {!started&&<button onClick={start} className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-8 py-3 rounded-xl">▶ Play Now</button>}
+      {won&&!showSubmit&&<button onClick={start} className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-8 py-3 rounded-xl">🔄 Play Again</button>}
     </div>
   );
 }
